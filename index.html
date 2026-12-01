@@ -1051,7 +1051,7 @@ const pluckBuffer = (midi) => {
 // あいだの音は、いちばん近い録音の高さを少し変えて鳴らす（1.5半音まで）。読み込めないあいだは上の合成音で鳴らす。
 const BASS_SAMPLE_NOTES = [27, 30, 33, 36, 39, 42, 45, 48, 51, 54, 57, 60, 63, 66, 69];
 const BASS_LAYERS = ['s', 'm', 'h'];
-const BASS_SAMPLE_GAIN = 1.0;
+const BASS_SAMPLE_GAIN = 1.8; // 録音は小さめなので、「中」の段が前の合成音とほぼ同じ大きさになるように上げる
 const bassFiles = BASS_SAMPLE_NOTES.flatMap((midi) => BASS_LAYERS.map((layer) => ({ midi, layer, url: `sounds/bass/${midi}-${layer}.mp3` })));
 // ファイルの取得はページを開いたときに始めておき、AudioContext ができたら音に変える
 const bassBytes = bassFiles.map((f) => fetch(f.url).then((res) => {
