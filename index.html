@@ -558,7 +558,7 @@ body[data-mode="song"] .sheet { max-height: clamp(150px, calc(100vh - 430px), 36
 <section id="playView" class="view" aria-label="練習">
   <div class="play">
     <div class="playbar">
-      <button type="button" class="icon" id="playClose" aria-label="ホームへ戻る">✕</button>
+      <button type="button" class="icon" id="playClose" aria-label="前の画面に戻る">✕</button>
       <div class="ttl"><b id="playTitle"></b><div class="prog" role="progressbar" aria-label="進み具合"><i id="playProg"></i></div></div>
       <div class="play-score"><b id="count"></b><small id="combo"></small></div>
     </div>
@@ -1714,7 +1714,7 @@ const showResult = (stars, line1, line2, isBest = false) => {
     b.addEventListener('click', fn);
     row.appendChild(b);
   };
-  mk('ホームへ', 'ghost', () => goView('home'));
+  mk('← 戻る', 'ghost', goBack);
   mk('↺ もう一度', stars ? 'ghost' : '', startRun);
   if (mode === 'song') songNextButton(stars, mk);
   const list = STAGES[mode] || [];
@@ -2446,7 +2446,10 @@ const selectStage = (i) => {
 };
 // ---- 画面の切り替え ----
 let view = 'home';
+// ひとつ前の画面。練習の画面を閉じたら、入る前の画面とスクロールの位置に戻す（いきなりホームの上に戻さない）
+let backTo = { view: 'home', y: 0 };
 const goView = (v) => {
+  if (v === 'play' && view !== 'play') backTo = { view, y: window.scrollY };
   if (view === 'play' && v !== 'play') { stopRun(false); closeSongMixer(); }
   view = v;
   document.body.dataset.view = v;
@@ -2497,7 +2500,14 @@ document.addEventListener('click', (e) => {
 });
 // 下から出る画面は、外側を押しても閉じる
 document.querySelectorAll('dialog.sheet-dlg').forEach((d) => d.addEventListener('click', (e) => { if (e.target === d) d.close(); }));
-$('playClose').addEventListener('click', () => goView('home'));
+const goBack = () => {
+  const b = backTo;
+  goView(b.view);
+  window.scrollTo(0, b.y);
+  // 画面を描き直したあと、studio.js が道の一覧をたたむので、たたみ終わってからもう一度合わせる
+  requestAnimationFrame(() => window.scrollTo(0, b.y));
+};
+$('playClose').addEventListener('click', goBack);
 $('settingsBtn').addEventListener('click', () => $('settingsDlg').showModal());
 $('midiStatus').addEventListener('click', () => $('settingsDlg').showModal());
 
