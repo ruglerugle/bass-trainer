@@ -323,7 +323,7 @@ body[data-view="play"] .tabs, body[data-view="play"] .topbar, body[data-view="pl
 body[data-mode="staff"] #score svg { width: 260px; }
 body[data-mode="staff"] .sheet { max-width: 340px; }
 /* 曲の道：TAB譜は縮めずに、はみ出す分は横にスクロールする */
-body[data-mode="song"] #score { justify-items: safe center; }
+body[data-mode="song"] #score { display: block; min-width: 0; }
 body[data-mode="song"] #score svg { max-width: none; }
 #songSecSeg { flex-wrap: wrap; justify-content: center; }
 /* 指板 */
@@ -455,7 +455,7 @@ dialog.sheet-dlg[open] { animation: sheetIn .28s ease-out; }
 .intro > .stage-info { flex-basis: 100%; }
 .intro > .kb-note { flex-basis: 100%; margin: 0; }
 .intro .rule { margin-top: 4px; }
-body[data-mode="song"] .sheet { max-height: clamp(150px, calc(100vh - 430px), 360px); max-height: clamp(150px, calc(100dvh - 430px), 360px); overflow-y: auto; align-content: start; }
+body[data-mode="song"] .sheet { overflow: hidden; grid-template-columns: minmax(0, 1fr); }
 @media (max-height: 800px) {
   .play { padding-top: 4px; padding-bottom: 16px; }
   .playbar { padding: 0 0 6px; }
@@ -490,7 +490,6 @@ body[data-mode="song"] .sheet { max-height: clamp(150px, calc(100vh - 430px), 36
   body[data-mode="staff"] #score svg { height: 96px !important; }
   body[data-mode="tab"] #score svg { height: 84px !important; }
   #fretboard svg { max-height: 140px; }
-  body[data-mode="song"] .sheet { max-height: 140px; }
 }
 </style>
 <link rel="stylesheet" href="studio.css?v=5">
@@ -823,7 +822,9 @@ body[data-mode="song"] .sheet { max-height: clamp(150px, calc(100vh - 430px), 36
 <script src="assess.js?v=1"></script>
 <script src="studio.js?v=1"></script>
 <script src="mixer.js?v=5"></script>
-<script src="demo.js?v=1"></script>
+<script src="demo.js?v=2"></script>
+<script src="flow.js?v=4"></script>
+<script src="follow.js?v=1"></script>
 <script>
 'use strict';
 const VF = Vex.Flow;
@@ -1949,13 +1950,23 @@ const playDemo = () => {
   const p = run && run.mode === 'tab' ? curPhrase() : (stageOf() ? stageOf().phrases[0] : TAB_STAGES[0].phrases[0]);
   const beat = 60 / S().bpm;
   // 一時停止・停止できるように、demo.js でお手本だけの GainNode を通して鳴らす
-  Demo.play($('demoBtn'), {
+  const h = Demo.play($('demoBtn'), {
     ctx: actx, out: master,
     len: p.notes.length * beat + 1,
     schedule: (bus, start, from) => p.notes.forEach(([s, f], i) => {
       if (i * beat >= from - 0.005) pluck(OPEN[s] + f, start + i * beat - from, 0.9, bus);
     }),
   });
+  // 鳴っている音を、TAB譜と指板で光らせる（練習中は練習の表示のまま）
+  if (run) return;
+  let shown = -1;
+  Follow.demo(h, (sec) => {
+    const i = Math.min(p.notes.length - 1, Math.floor(sec / beat + 0.02));
+    if (i === shown) return;
+    shown = i;
+    renderTab(p.notes, [], i);
+    renderFretboard({ marks: [{ s: p.notes[i][0], f: p.notes[i][1], cls: 'next' }] });
+  }, () => { if (!run && mode === 'tab' && view === 'play') { renderTab(p.notes, [], -1); renderFretboard({}); } });
 };
 
 // ---- 曲の道（バンドの曲を、セクションごとに曲のテンポで弾く）----
@@ -2068,12 +2079,33 @@ const closeSongMixer = () => {
 };
 const stopSongMixer = () => { if (songMixer) songMixer.mx.stop(); };
 const pauseSongMixer = () => { if (songMixer) songMixer.mx.pause(); };
+// 元の曲に合わせて楽譜を流す。開いていない（有料の）セクションの楽譜は出さない
+const followMixer = (playing) => {
+  if (!playing || !songMixer || mode !== 'song') return;
+  const { mx } = songMixer;
+  const song = songOf(stageIdx);
+  const secs = song.sections.map((_, j) => j).filter((j) => !songSecLocked(j));
+  const beatNow = () => (mx.position - mx.outLatency - song.stems.bar1) / song.stems.spb;
+  Follow.start(() => (mx.playing && !run ? beatNow() : null), (beat) => {
+    const st = songStrip(song, secs);
+    const over = beat >= st.beats;
+    const ev = over ? null : st.evAt(beat);
+    st.paint({}, ev);
+    st.place(beat, !over);
+    const name = over && secs.length < song.sections.length ? 'ここから先の楽譜は有料版で見られます' : song.sections[ev ? ev.sec : secs[0]].name;
+    if ($('prompt').textContent !== name) $('prompt').innerHTML = `<small>${name}</small>`;
+  }, (last) => {
+    // 一時停止ならその場所のまま。停止・終わりなら、選んだセクションの表示に戻す
+    if (run || Demo.active || mode !== 'song' || view !== 'play') return;
+    if (last === null || Math.abs(beatNow() - last) > 1) renderSongIdle();
+  });
+};
 const syncSongMixer = (song) => {
   if (songMixer && songMixer.id === song.id) return;
   closeSongMixer();
   if (!song.stems) return;
   $('songMixerBox').hidden = false;
-  songMixer = { id: song.id, mx: Mixer.create($('songMixer'), { id: song.id, ...song.stems, mine: 'bass' }) };
+  songMixer = { id: song.id, mx: Mixer.create($('songMixer'), { id: song.id, ...song.stems, mine: 'bass', onState: followMixer }) };
 };
 // 元の曲を再生したら、お手本は止める（2つの音を重ねない）
 $('songMixer').addEventListener('click', (e) => {
@@ -2107,20 +2139,23 @@ $('songSecSeg').addEventListener('click', (e) => {
   if (!b || run) return;
   const k = Number(b.dataset.sec);
   if (songSecLocked(k)) { openPay(); return; }
+  Demo.stop(); // 前に選んでいたところのお手本は止める
   S().songSec = k;
   saveStore();
   renderSongInfo();
   renderSongIdle();
 });
+const songSecsOf = (song, k) => (k === SONG_ALL ? song.sections.map((_, j) => j) : [k]);
 const renderSongIdle = () => {
   const song = songOf(stageIdx);
   const k = songSecOf(song);
-  const sec = song.sections[k === SONG_ALL ? 0 : k];
-  renderSongTab(sec, null, null);
+  const st = songStrip(song, songSecsOf(song, k));
+  st.paint({}, null);
+  st.place(0, false);
   $('prompt').innerHTML = `<small>${songSecName(song, k)}</small>`;
 };
 
-// TAB譜：1セクション（4小節）を、2小節ずつ2段に。長さは本当の音符の長さで、符尾と連桁をつける
+// TAB譜：弾くところ全部を横に長い1段で描き、いまの位置に合わせて左へ流す（読譜トレーナーと同じ）。長さは本当の音符の長さで、符尾と連桁をつける
 const SONG_ROW_H = 166; // 段の高さ（譜表の上の空きを詰めて、下に符尾と連桁）
 const SONG_COLORS = { ok: 'rgba(46,139,87,.22)', early: 'rgba(47,111,184,.26)', late: 'rgba(217,112,28,.28)', miss: 'rgba(200,67,58,.22)' };
 const songTickable = (ev) => {
@@ -2152,71 +2187,116 @@ const songBeams = (bar, tickables, g = 1) => {
   if (cur.length > 1) groups.push(cur);
   return groups.map((g) => new VF.Beam(g));
 };
-// status: 小節ごとの判定の色（なければ空）、cur: [小節, 何番目] の光らせる音
-const renderSongTab = (sec, status, cur) => {
-  const song = songOf(stageIdx);
+// 楽譜の絵は1回だけ描き、判定の色といまの音は、音符のうしろの四角を塗り替えて見せる
+// evs の順番は startSong の events と同じ（paint の status は、その番号 → 判定）
+let strip = null;
+const songStrip = (song, secs) => {
   const el = $('score');
-  el.innerHTML = '';
-  const most = Math.max(...sec.bars.map((b) => b.length));
-  const barW = Math.max(330, 40 + most * 26);
-  const clefW = 34;
-  const perRow = 2;
-  const rows = Math.ceil(sec.bars.length / perRow);
-  const W = 16 + clefW + perRow * barW;
-  // 段ごとに別の SVG にする（1枚に描くと、2段目の連桁が1段目の高さに描かれるため）
-  const ctxs = Array.from({ length: rows }, () => {
-    const r = new VF.Renderer(el, VF.Renderer.Backends.SVG);
-    r.resize(W, SONG_ROW_H);
+  const key = `${song.id}:${secs.join()}`;
+  if (strip && strip.key === key && strip.view.isConnected) return strip;
+  const f = Follow.mount(el);
+  const newCtx = (host, w) => {
+    const r = new VF.Renderer(host, VF.Renderer.Backends.SVG);
+    r.resize(w, SONG_ROW_H);
     return r.getContext();
-  });
-  sec.bars.forEach((bar, bi) => {
-    const ctx = ctxs[Math.floor(bi / perRow)];
-    const col = bi % perRow;
-    const x = 8 + (col ? clefW + col * barW : 0);
-    const stave = new VF.TabStave(x, -16, barW + (col ? 0 : clefW), { num_lines: STRINGS.length });
-    if (!col) stave.addClef('tab');
-    if (!bi && song.time !== '4/4') stave.addTimeSignature(song.time); // 4/4 以外は拍子を書く
-    stave.setMeasure(sec.barNo + bi + 1);
+  };
+  // 左に固定する TAB の記号と拍子
+  const n = STRINGS.length;
+  const fixedW = song.time === '4/4' ? 40 : 72;
+  const fctx = newCtx(f.fixed, fixedW);
+  const head = new VF.TabStave(4, -16, fixedW, { num_lines: n });
+  head.setEndBarType(VF.Barline.type.NONE);
+  if (song.time !== '4/4') head.addTimeSignature(song.time);
+  head.setContext(fctx).draw();
+  const y0 = head.getYForLine(0);
+  const y1 = head.getYForLine(n - 1);
+  const size = Math.min(17, (y1 - y0) / 3);
+  fctx.save();
+  fctx.setFont('Arial', size, 'bold');
+  ['T', 'A', 'B'].forEach((c, i) => fctx.fillText(c, 14, (y0 + y1) / 2 + (i - 1) * size * 1.05 + size * 0.36));
+  fctx.restore();
+  // 流す部分
+  const list = secs.flatMap((j) => song.sections[j].bars.map((bar, bi) => ({ j, bi, bar })));
+  const widths = list.map(({ bar }) => Math.max(230, 40 + bar.length * 30));
+  const abs = [0];
+  widths.forEach((w, i) => abs.push(abs[i] + w));
+  const W = abs[list.length];
+  const ctx = newCtx(f.track, W + 2);
+  const evs = [];
+  const pts = [];
+  list.forEach(({ j, bi, bar }, i) => {
+    const stave = new VF.TabStave(abs[i], -16, widths[i], { num_lines: n });
+    stave.setMeasure(song.sections[j].barNo + bi + 1);
     stave.setContext(ctx).draw();
     const tickables = bar.map(songTickable);
     const voice = new VF.Voice({ num_beats: song.num, beat_value: song.den });
     voice.addTickables(tickables);
-    tickables.forEach((n) => n.setStave(stave));
+    tickables.forEach((t) => t.setStave(stave));
     const beams = songBeams(bar, tickables, song.beamBeats);
     new VF.Formatter().joinVoices([voice]).formatToStave([voice], stave);
-    // 判定の色と、いまの音（音符より先に塗る）
-    const top = stave.getYForLine(0) - 10;
-    const hgt = stave.getYForLine(STRINGS.length - 1) - stave.getYForLine(0) + 20;
-    tickables.forEach((n, i) => {
-      const isCur = cur && cur[0] === bi && cur[1] === i;
-      const fill = isCur ? 'rgba(19,138,114,.30)' : SONG_COLORS[status?.[bi]?.[i]];
-      if (!fill || bar[i].kind === 'rest') return;
-      ctx.save();
-      ctx.setFillStyle(fill);
-      ctx.fillRect(n.getAbsoluteX() - 6, top, n.getWidth() + 12, hgt);
-      ctx.restore();
-    });
     voice.draw(ctx, stave);
     beams.forEach((b) => b.setContext(ctx).draw());
-    // 付点は符尾の先の横に描く（TAB譜の音符には VexFlow の付点が出ないため）
-    tickables.forEach((n, i) => {
-      if (!bar[i].dotted || bar[i].kind === 'rest' || bar[i].dur === 'w') return;
-      const tip = Math.max(n.getStemExtents().topY, n.getStemExtents().baseY);
+    tickables.forEach((t, x) => {
+      const ev = bar[x];
+      const at = i * song.barBeats + ev.beat;
+      evs.push({ ...ev, sec: j, at, x: t.getAbsoluteX(), w: t.getWidth() });
+      pts.push([at, t.getAbsoluteX() + 5]);
+      // 付点は符尾の先の横に描く（TAB譜の音符には VexFlow の付点が出ないため）
+      if (!ev.dotted || ev.kind === 'rest' || ev.dur === 'w') return;
+      const tip = Math.max(t.getStemExtents().topY, t.getStemExtents().baseY);
       ctx.beginPath();
-      ctx.arc(n.getStemX() + 6, tip - 6, 2.2, 0, Math.PI * 2);
+      ctx.arc(t.getStemX() + 6, tip - 6, 2.2, 0, Math.PI * 2);
       ctx.fill();
     });
   });
-  el.querySelectorAll('svg').forEach((svg) => {
-    svg.setAttribute('viewBox', `0 0 ${W} ${SONG_ROW_H}`); svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width = `${W}px`;
-  });
-  // 楽譜の枠は高さを抑えて中でスクロールするので、いまの音（無ければ最初）の段を枠の中に見せる（#5）
-  const row = el.children[cur ? Math.floor(cur[0] / perRow) : 0];
-  const box = el.closest('.sheet');
-  if (row && box && box.scrollHeight > box.clientHeight) {
-    const top = row.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop;
-    if (top < box.scrollTop || top + row.clientHeight > box.scrollTop + box.clientHeight) box.scrollTop = top - 4;
-  }
+  const beats = list.length * song.barBeats;
+  pts.push([beats, W - 4]);
+  const linePts = Flow.smoothPts(pts);
+  const flowPts = Flow.barPts(list.map((_, i) => i * song.barBeats), list.map(() => song.barBeats), abs, 0, list.length);
+  const svg = f.track.querySelector('svg');
+  const back = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+  svg.prepend(back);
+  const line = document.createElement('div');
+  line.className = 'fl-line';
+  line.hidden = true;
+  f.track.append(line);
+  // 高さの低い画面・幅の狭い画面では少し縮める
+  let k = 0;
+  const fit = () => {
+    const nk = window.innerHeight <= 560 ? 0.75 : el.clientWidth < 480 ? 0.85 : 1;
+    if (nk === k) return;
+    k = nk;
+    [[f.fixed, fixedW], [f.track, W + 2]].forEach(([host, w]) => {
+      const g = host.querySelector('svg');
+      g.setAttribute('viewBox', `0 0 ${w} ${SONG_ROW_H}`);
+      g.removeAttribute('width');
+      g.removeAttribute('height');
+      g.style.width = `${w * k}px`;
+      g.style.height = `${SONG_ROW_H * k}px`;
+      host.style.width = `${w * k}px`;
+    });
+    line.style.top = `${(y0 - 14) * k}px`;
+    line.style.height = `${(y1 - y0 + 28) * k}px`;
+  };
+  let painted = null;
+  strip = {
+    key, view: f.view, beats, evs,
+    evAt: (beat) => { let r = null; for (const e of evs) { if (e.at > beat + 0.02) break; r = e; } return r; },
+    paint: (status, cur) => {
+      const boxes = evs.flatMap((e, i) => {
+        const fill = e === cur ? 'rgba(19,138,114,.30)' : SONG_COLORS[status[i]];
+        return fill && e.kind !== 'rest' ? [`<rect x="${e.x - 6}" y="${y0 - 10}" width="${e.w + 12}" height="${y1 - y0 + 20}" fill="${fill}" stroke="none"/>`] : [];
+      }).join('');
+      if (boxes !== painted) { painted = boxes; back.innerHTML = boxes; }
+    },
+    place: (beat, showLine = true) => {
+      fit();
+      line.hidden = !showLine;
+      line.style.left = `${Flow.xAtBeat(linePts, beat) * k}px`;
+      Follow.scrollTo(f.view, Flow.xAtBeat(flowPts, beat) * k);
+    },
+  };
+  return strip;
 };
 
 // 弾く：選んだところの音を1列に並べ、4拍のカウントのあと本当のリズムの時刻で判定する
@@ -2272,9 +2352,8 @@ const showSongState = () => {
   const ev = run.events[run.cur];
   const j = ev ? ev.sec : run.secs[0];
   const sec = run.song.sections[j];
-  const status = sec.bars.map((b) => b.map(() => ''));
-  run.events.forEach((e, i) => { if (e.sec === j && run.status[i]) status[e.bar][e.ix] = run.status[i]; });
-  renderSongTab(sec, status, ev ? [ev.bar, ev.ix] : null);
+  const st = songStrip(run.song, run.secs);
+  st.paint(run.status, st.evs[run.cur] || null);
   $('count').innerHTML = `${run.secs.indexOf(j) + 1}<small> / ${run.secs.length}</small>`;
   const kc = run.countK;
   $('prompt').innerHTML = `<small>${sec.name}</small>${kc != null ? `<span class="big">${kc + 1}</span>` : ''}`;
@@ -2306,6 +2385,7 @@ const songTick = () => {
   if (cur !== run.cur || changed) { run.cur = cur; showSongState(); }
   const first = run.countStart + run.countBeats * run.beatMs;
   setProg((now - first) / (run.endTime - first));
+  songStrip(run.song, run.secs).place((now - first) / run.beatMs);
   if (now > run.endTime && run.judged.every(Boolean)) {
     run.passDone = true;
     saveStore();
@@ -2401,7 +2481,7 @@ const playSongDemo = () => {
   });
   pauseSongMixer();
   // 一時停止・停止できるように、demo.js でお手本だけの GainNode を通して鳴らす（止めると予約済みの音も消える）
-  Demo.play($('demoBtn'), {
+  const h = Demo.play($('demoBtn'), {
     ctx: actx, out: master,
     len: beat0 * beat + 1,
     schedule: (bus, start, from) => evs.forEach((e) => {
@@ -2409,6 +2489,18 @@ const playSongDemo = () => {
       e.notes.forEach((n, x) => pluck(OPEN[n.s] + n.f, start + e.at - from + x * 0.012, e.gain / Math.sqrt(e.notes.length), bus));
     }),
   });
+  // お手本に合わせて楽譜を流し、鳴っている音を楽譜と指板で光らせる
+  let shown = null;
+  Follow.demo(h, (sec) => {
+    const st = songStrip(song, secs);
+    const ev = st.evAt(sec / beat);
+    st.paint({}, ev);
+    st.place(sec / beat);
+    if (ev === shown) return;
+    if (ev && ev.sec !== shown?.sec) $('prompt').innerHTML = `<small>${song.sections[ev.sec].name}</small>`;
+    shown = ev;
+    renderFretboard({ marks: ev ? ev.notes.filter((x) => x.f <= MAX_FRET).map((x) => ({ s: x.s, f: x.f, cls: 'next' })) : [] });
+  }, () => { if (!run && mode === 'song' && view === 'play') { renderSongIdle(); renderFretboard({}); } });
 };
 
 // ---- 開始・停止 ----

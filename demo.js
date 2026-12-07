@@ -84,9 +84,12 @@ const Demo = (() => {
     let t0 = 0;   // ctx の時刻で、お手本の from 秒にあたる時刻
     let from = 0; // どこから鳴らすか（秒）
     let timer = 0;
+    let cancelSchedule = null; // optional rolling-scheduler cleanup; existing callers stay valid
     // 予約した音を消す（ぷつっと鳴らないように、ごく短く小さくしてから切り離す）
     const cut = () => {
       clearTimeout(timer);
+      cancelSchedule?.();
+      cancelSchedule = null;
       if (!bus) return;
       const b = bus;
       bus = null;
@@ -95,11 +98,12 @@ const Demo = (() => {
     };
     const end = () => { cut(); h.done(); onEnd?.(); };
     const begin = () => {
-      if (ctx.state === 'suspended') ctx.resume().catch((e) => console.warn('音を出せません', e));
+      if (ctx.state !== 'running' && ctx.state !== 'closed') ctx.resume().catch((e) => console.warn('音を出せません', e));
       bus = ctx.createGain();
       bus.connect(out);
       t0 = ctx.currentTime + 0.06;
-      schedule(bus, t0, from);
+      const cleanup = schedule(bus, t0, from);
+      cancelSchedule = typeof cleanup === 'function' ? cleanup : null;
       timer = setTimeout(end, (len - from) * 1000 + 400);
     };
     const h = bind(btn, {
@@ -107,9 +111,11 @@ const Demo = (() => {
       resume: begin,
       stop: () => { cut(); onEnd?.(); },
     });
+    // いま鳴っている位置（秒）。一時停止中は止めた位置。画面をお手本に合わせて動かすのに使う（省略可の機能）
+    h.position = () => (bus ? Math.min(len, from + Math.max(0, ctx.currentTime - t0)) : from);
     begin();
     return h;
   };
 
-  return { play, bind, stop, get active() { return !!cur; } };
+  return { play, bind, stop, get active() { return !!cur; }, get current() { return cur; } };
 })();
