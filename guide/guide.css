@@ -1,0 +1,32 @@
+/* 練習ガイド（読みもの）：白い土台、枠は表とボタンのまわりだけ */
+* { box-sizing: border-box; }
+body { margin: 0; background: #fff; color: #222; font: 16px/1.85 "Hiragino Sans", "Yu Gothic", "Noto Sans JP", sans-serif; -webkit-text-size-adjust: 100%; }
+a { color: #0f6f5c; }
+header, main, footer { max-width: 780px; margin: 0 auto; padding: 0 18px; }
+header { padding-top: 14px; font-weight: 700; }
+header a { color: #0f6f5c; text-decoration: none; }
+.crumb, .date, figcaption, small { color: #666; font-size: .84rem; }
+.crumb { margin-top: 10px; }
+h1 { font-size: clamp(1.4rem, 5vw, 1.9rem); line-height: 1.45; margin: 14px 0 6px; }
+h2 { font-size: 1.22rem; line-height: 1.5; margin: 2.2em 0 .6em; padding-left: 12px; border-left: 4px solid #0f6f5c; }
+.answer { background: #f4f4f5; padding: 14px 16px; border-radius: 8px; }
+li { margin: .35em 0; }
+ul, ol { padding-left: 1.5em; }
+.list { list-style: none; padding: 0; }
+.list li { padding: 12px 0; border-bottom: 1px solid #e8e8e8; }
+.list a { font-weight: 700; }
+.list p { margin: 4px 0 0; font-size: .92rem; }
+table { width: 100%; border-collapse: collapse; font-size: .94rem; line-height: 1.6; }
+th, td { text-align: left; vertical-align: top; padding: 9px 8px; border-bottom: 1px solid #e8e8e8; }
+th { background: #f4f4f5; }
+figure { margin: 18px 0; }
+.score svg { display: block; width: 100%; max-width: 480px; height: auto; }
+dt { font-weight: 700; margin-top: 16px; }
+dd { margin: 4px 0 0; padding-bottom: 14px; border-bottom: 1px solid #e8e8e8; }
+.cta { margin: 40px 0; text-align: center; }
+.btn { display: inline-block; padding: 13px 30px; border-radius: 12px; background: #0f6f5c; color: #fff; font-weight: 700; text-decoration: none; }
+.cta small { display: block; margin-top: 8px; }
+footer { margin-top: 48px; padding-top: 18px; padding-bottom: 32px; border-top: 1px solid #e8e8e8; font-size: .84rem; }
+.tw { overflow-x: auto; }
+.nw { white-space: nowrap; }
+pre { margin: 0; padding: 12px 14px; overflow-x: auto; background: #f4f4f5; border-radius: 8px; font: 14px/1.5 Consolas, Menlo, "Courier New", monospace; }
