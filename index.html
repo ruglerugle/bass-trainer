@@ -818,7 +818,7 @@ body[data-mode="song"] .sheet { overflow: hidden; grid-template-columns: minmax(
   </div>
 </dialog>
 
-<script src="band-songs.js?v=12"></script>
+<script src="band-songs.js?v=13"></script>
 <script src="billing.js?v=7"></script>
 <script src="timing.js?v=2"></script>
 <script src="assess.js?v=1"></script>
@@ -1988,10 +1988,10 @@ const parseSongPos = (txt) => {
   return { s: Number(m[1]), f: Number(m[2]), tech: m[3] };
 };
 const parseSongToken = (tok) => {
-  const m = /^(.+)\/(w|h|q|8|16)(\.?)~?$/.exec(tok);
+  const m = /^(.+)\/(w|h|q|8|16)(\.?)(~?)$/.exec(tok);
   if (!m) throw new Error(`曲のTABの長さが読めません「${tok}」`);
-  const [, body, dur, dot] = m;
-  const base = { dur, dotted: !!dot, beats: SONG_BEATS[dur] * (dot ? 1.5 : 1) };
+  const [, body, dur, dot, tie] = m;
+  const base = { dur, dotted: !!dot, beats: SONG_BEATS[dur] * (dot ? 1.5 : 1), tie: !!tie };
   if (body === 'r') return { ...base, kind: 'rest', notes: [] };
   if (body === 'x') return { ...base, kind: 'mute', notes: [] };
   const notes = (body.startsWith('(') ? body.slice(1, -1).trim().split(/\s+/) : [body]).map(parseSongPos);
@@ -2027,6 +2027,13 @@ const songOf = (i) => {
     const out = { name: sec.name, barNo: at, bars: placeMutes(sec.bars.map(parseSongBar)) };
     at += sec.bars.length;
     return out;
+  });
+  // タイ（~）：つながった次の音（tied）は弾き直さない。判定せず、お手本でも鳴らさず、TAB譜ではフレットを ( ) で書いて弧でつなぐ
+  let tieFrom = false;
+  sections.flatMap((x) => x.bars.flat()).forEach((ev) => {
+    if (ev.kind === 'rest') { tieFrom = false; return; }
+    if (tieFrom) ev.tied = true;
+    tieFrom = ev.tie;
   });
   // 6/8 などの複合拍子は、付点4分音符（1.5拍）ごとに数え・連桁でまとめる
   const compound = den === 8 && num % 3 === 0;
@@ -2165,7 +2172,7 @@ const songTickable = (ev) => {
   if (ev.kind === 'rest') return new VF.GhostNote({ duration });
   const positions = ev.kind === 'mute'
     ? ev.strings.map((s) => ({ str: s, fret: 'X' }))
-    : ev.notes.map((n) => ({ str: n.s, fret: n.f }));
+    : ev.notes.map((n) => ({ str: n.s, fret: ev.tied ? `(${n.f})` : n.f }));
   const tn = new VF.TabNote({ positions, duration, stem_direction: -1 }, true);
   const marks = [...new Set(ev.notes.flatMap((n) => [...n.tech].map((c) => TECH_MARK[c])))];
   if (marks.length) {
@@ -2226,6 +2233,8 @@ const songStrip = (song, secs) => {
   const ctx = newCtx(f.track, W + 2);
   const evs = [];
   const pts = [];
+  const ties = []; // [タイの始まりの音, つながった音]（小節をまたいでもよい）
+  let tieFrom = null;
   list.forEach(({ j, bi, bar }, i) => {
     const stave = new VF.TabStave(abs[i], -16, widths[i], { num_lines: n });
     stave.setMeasure(song.sections[j].barNo + bi + 1);
@@ -2242,6 +2251,10 @@ const songStrip = (song, secs) => {
       const ev = bar[x];
       const at = i * song.barBeats + ev.beat;
       evs.push({ ...ev, sec: j, at, x: t.getAbsoluteX(), w: t.getWidth() });
+      if (ev.kind !== 'rest') {
+        if (ev.tied && tieFrom) ties.push([tieFrom, t]);
+        tieFrom = ev.tie ? t : null;
+      }
       pts.push([at, t.getAbsoluteX() + 5]);
       // 付点は符尾の先の横に描く（TAB譜の音符には VexFlow の付点が出ないため）
       if (!ev.dotted || ev.kind === 'rest' || ev.dur === 'w') return;
@@ -2251,6 +2264,7 @@ const songStrip = (song, secs) => {
       ctx.fill();
     });
   });
+  ties.forEach(([a, b]) => new VF.TabTie({ first_note: a, last_note: b, first_indices: [0], last_indices: [0] }).setContext(ctx).draw());
   const beats = list.length * song.barBeats;
   pts.push([beats, W - 4]);
   const linePts = Flow.smoothPts(pts);
@@ -2338,8 +2352,8 @@ const beginSongPass = () => {
   run.countStart = off + run.startCtx * 1000;
   run.times = run.events.map((ev) => off + (run.startCtx + (run.countBeats + ev.at) * beat) * 1000);
   run.endTime = off + (run.startCtx + (run.countBeats + run.beatsTotal) * beat) * 1000;
-  // 音のない出来事（× と休符）は判定しない
-  run.judged = run.events.map((ev) => !ev.notes.length);
+  // 音のない出来事（× と休符）と、タイでのばしている音は判定しない
+  run.judged = run.events.map((ev) => !ev.notes.length || !!ev.tied);
   run.hitAt = [];
   run.status = [];
   run.cur = -2;
@@ -2475,7 +2489,7 @@ const playSongDemo = () => {
   secs.forEach((j) => {
     const sec = song.sections[j];
     sec.bars.forEach((bar, bi) => bar.forEach((ev) => {
-      if (!ev.notes.length) return;
+      if (!ev.notes.length || ev.tied) return; // タイでのばす音は鳴らし直さない
       const gain = ev.notes.some((n) => n.tech.includes('m')) ? 0.55 : 0.9;
       evs.push({ at: (beat0 + bi * song.barBeats + ev.beat) * beat, notes: [...ev.notes].sort((a, b) => b.s - a.s), gain });
     }));
