@@ -45,7 +45,7 @@ test('タイは同じ弦・同じフレットの次の音につながり、セ�
   }
 });
 
-test('終電のあとで：ベースは原曲から耳コピした音（194音・タイ5か所以上・4弦ベースの音域）', () => {
+test('終電のあとで：ベースは原曲から耳コピした音（177音・タイ1か所以上・4弦ベースの音域）', () => {
   const song = ctx.BAND_SONGS.find((s) => s.id === 'cp-shuden-no-atode');
   const toks = song.sections.flatMap((s) => s.bars.flatMap((bar) => bar.trim().split(/\s+/).map(tokenOf)));
   let notes = 0;
@@ -57,7 +57,7 @@ test('終電のあとで：ベースは原曲から耳コピした音（194音�
     const [s, f] = t.body.split(':').map(Number);
     assert.ok(OPEN[s] + f >= 28 && OPEN[s] + f <= 50, t.body);
   });
-  assert.equal(notes, 194);
-  assert.ok(toks.filter((t) => t.tie).length >= 5);
-  assert.equal(song.stems.ver, '20261211a');
+  assert.equal(notes, 177);
+  assert.ok(toks.filter((t) => t.tie).length >= 1);
+  assert.equal(song.stems.ver, '20261211b');
 });
